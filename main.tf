@@ -1,8 +1,16 @@
 # Copyright (c) HashiCorp, Inc.
 # SPDX-License-Identifier: MPL-2.0
 
+data "terraform_remote_state" "myTFstate" {
+  backend = "local"
+
+  config = {
+    path = "../learn-terraform-data-sources-vpc/terraform.tfstate"
+  }
+}
+
 provider "aws" {
-  region = "us-east-1"
+  region = data.terraform_remote_state.myTFstate.outputs.aws_region
 }
 
 resource "random_string" "lb_id" {
@@ -19,8 +27,8 @@ module "elb_http" {
 
   internal = false
 
-  security_groups = []
-  subnets         = []
+  security_groups = data.terraform_remote_state.myTFstate.outputs.lb_security-group_ids
+  subnets         = data.terraform_remote_state.myTFstate.outputs.public_subnet_cidr_blocks
 
   number_of_instances = length(aws_instance.app)
   instances           = aws_instance.app.*.id
@@ -42,12 +50,14 @@ module "elb_http" {
 }
 
 resource "aws_instance" "app" {
-  ami = "ami-04d29b6f966df1537"
+  ami = data.aws_ami.amazon_linux.id
 
   instance_type = var.instance_type
-
-  subnet_id              = ""
-  vpc_security_group_ids = []
+  count = var.instances_per_subnet * length(data.terraform_remote_state.myTFstate.outputs.private_subnet_ids)
+  
+  subnet_id              = data.terraform_remote_state.myTFstate.outputs.private_subnets_ids[count.index % 
+  length(data.terraform_remote_state.myTFstate.outputs.private_subnets_ids)]
+  vpc_security_group_ids = data.terraform_remote_state.myTFstate.outputs.app_security_group_ids
 
   user_data = <<-EOF
     #!/bin/bash
@@ -57,4 +67,13 @@ resource "aws_instance" "app" {
     sudo systemctl start httpd
     echo "<html><body><div>Hello, world!</div></body></html>" > /var/www/html/index.html
     EOF
+}
+data "aws_ami" "amazon_linux" {
+  most_recent = true
+  owners = ["amazon"]
+
+  filter {
+    name = "name"
+    values = "ami-0f96abf95aafa8434"
+  }
 }
